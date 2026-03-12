@@ -1,0 +1,105 @@
+---
+name: competitor-monitor
+description: >
+  行业竞品监控自动化工具。通过 SQL 查询长尾关键词列表，调用 Apify axesso_data/amazon-search-scraper 
+  Actor 抓取 Amazon 实时商品数据，自动清洗去重、计算价格指标（均价/中位数/最低价/内卷指数/活力指数），
+  对比历史数据识别价格波动和市场趋势，触发飞书多维表格记录和群聊卡片通知。
+type: flow
+compatibility: >
+  需要：PostgreSQL 数据库连接、Apify API Token、可选飞书 Bot Webhook
+metadata:
+  inputs:
+    sql_query:
+      type: string
+      description: 查询关键词列表的 SQL 语句，需返回 keyword 和 domain 字段
+      required: true
+      example: "SELECT keyword, domain FROM monitor_tasks WHERE status='active'"
+    apify_token:
+      type: string
+      description: Apify API Token，用于调用 Amazon Search Scraper
+      required: true
+    apify_actor:
+      type: string
+      description: Apify Actor 名称
+      default: "axesso_data/amazon-search-scraper"
+    max_pages:
+      type: integer
+      description: 每个关键词抓取页数
+      default: 1
+    review_threshold:
+      type: integer
+      description: 新品评论数阈值，低于此值视为新品
+      default: 10
+    price_change_threshold:
+      type: number
+      description: 价格变动告警阈值百分比
+      default: 10
+    notify_feishu:
+      type: boolean
+      description: 是否发送飞书通知
+      default: true
+    feishu_webhook:
+      type: string
+      description: 飞书 Bot Webhook URL（发送卡片通知）
+      required: false
+    feishu_bitable_token:
+      type: string
+      description: 飞书多维表格 Tenant Access Token（写入记录）
+      required: false
+    feishu_bitable_url:
+      type: string
+      description: 飞书多维表格 API 端点
+      required: false
+    db_connection_string:
+      type: string
+      description: PostgreSQL 连接字符串
+      required: true
+  tools:
+    - apify
+    - database
+    - http_request
+  workflow_steps:
+    - sql_query
+    - apify_scrape
+    - data_processing
+    - trend_analysis
+    - database_upsert
+    - feishu_notify
+    - bitable_record
+  outputs:
+    report:
+      type: object
+      description: 竞品监控完整报告
+      fields:
+        - processed_count
+        - notifications_sent
+        - trends_detected
+---
+
+## 使用说明
+
+### 触发场景
+- "帮我监控竞品价格"
+- "查询数据库关键词列表并抓取 Amazon 竞品"
+- "分析 wireless earbuds 市场趋势"
+- "生成每日竞品监控报告"
+
+### 执行流程
+
+1. **SQL 查询** → 获取待监控关键词列表（keyword + domain）
+2. **Apify 抓取** → 对每个关键词执行 Amazon Search Scraper
+3. **数据清洗** → 去重（ASIN 维度）、过滤无效价格、统计计算
+4. **趋势对比** → 查询昨日数据，计算价格波动率和市场状态
+5. **数据存储** → 写入 PostgreSQL `category_daily_snapshot` 表
+6. **飞书通知** → 价格波动 >10% 或新品率 >30% 时触发卡片通知
+7. **表格记录** → 同步写入飞书多维表格（可选）
+
+### 输出指标
+
+- **市场均价**: 当日商品平均价格
+- **价格中位数**: 去除极端值后的中心价格
+- **最低价**: 市场最低售价（竞争底线）
+- **内卷指数**: 低于均价 80% 的商品占比（价格战激烈程度）
+- **活力指数**: 新品（评论<10）占比（市场新鲜血液）
+- **价格波动**: 较昨日均价变动百分比
+- **市场状态**: 🆕新监控/🟢稳定/🟡微波动/🔴正在卷
